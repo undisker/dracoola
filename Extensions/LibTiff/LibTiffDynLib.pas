@@ -42,7 +42,11 @@ type
   thandle_t = Pointer;
   tdata_t   = Pointer;
   ttag_t    = UInt32;
-  tdir_t    = Word;     // Watch out, it's Int32 since libtiff v4.5.0
+  { uint32_t since libtiff 4.5.0 (uint16_t before). Declared at the new width:
+    an argument reaches an older library in the low 16 bits it reads, and a
+    result is taken through TiffDirectoryCount, which keeps only those
+    16 bits when the library is older. }
+  tdir_t    = UInt32;
   tstrip_t  = UInt32;
   ttile_t   = UInt32;
 
@@ -529,8 +533,8 @@ var
   TIFFWriteScanline: function(Handle: PTIFF; Buf: Pointer; Row: Cardinal; Sample: tsample_t): Integer; cdecl;
   TIFFScanlineSize: function(Handle: PTIFF): tmsize_t; cdecl;
   TIFFDefaultStripSize: function(Handle: PTIFF; Request: Cardinal): Cardinal; cdecl;
-  TIFFNumberOfDirectories: function(Handle: PTIFF): Word; cdecl;
-  TIFFSetDirectory: function(Handle: PTIFF; Dirn: Word): Integer; cdecl;
+  TIFFNumberOfDirectories: function(Handle: PTIFF): tdir_t; cdecl;
+  TIFFSetDirectory: function(Handle: PTIFF; Dirn: tdir_t): Integer; cdecl;
   TIFFWriteDirectory: function(Handle: PTIFF): Integer; cdecl;
   TIFFReadEXIFDirectory: function(Handle: PTIFF; Diroff: toff_t): Integer; cdecl;
   TIFFSetErrorHandler: function(Handler: TIFFErrorHandler): TIFFErrorHandler; cdecl;
@@ -556,8 +560,8 @@ procedure TIFFCleanup(Handle: PTIFF); cdecl; external SLibName;
 procedure TIFFClose(Handle: PTIFF); cdecl; external SLibName;
 function  TIFFFileno(Handle: PTIFF): Integer; cdecl; external SLibName;
 function  TIFFSetFileno(Handle: PTIFF; Newvalue: Integer): Integer; cdecl; external SLibName;
-function  TIFFClientdata(Handle: PTIFF): THandle; cdecl; external SLibName;
-function  TIFFSetClientdata(Handle: PTIFF; Newvalue: THandle): THandle; cdecl; external SLibName;
+function  TIFFClientdata(Handle: PTIFF): thandle_t; cdecl; external SLibName;
+function  TIFFSetClientdata(Handle: PTIFF; Newvalue: thandle_t): thandle_t; cdecl; external SLibName;
 function  TIFFGetMode(Handle: PTIFF): Integer; cdecl; external SLibName;
 function  TIFFSetMode(Handle: PTIFF; Mode: Integer): Integer; cdecl; external SLibName;
 function  TIFFFileName(Handle: PTIFF): Pointer; cdecl; external SLibName;
@@ -576,15 +580,15 @@ function  TIFFFlush(Handle: PTIFF): Integer; cdecl; external SLibName;
 function  TIFFFlushData(Handle: PTIFF): Integer; cdecl; external SLibName;
 function  TIFFReadEXIFDirectory(Handle: PTIFF; Diroff: toff_t): Integer; cdecl; external SLibName;
 function  TIFFReadDirectory(Handle: PTIFF): Integer; cdecl; external SLibName;
-function  TIFFCurrentDirectory(Handle: PTIFF): Word; cdecl; external SLibName;
+function  TIFFCurrentDirectory(Handle: PTIFF): tdir_t; cdecl; external SLibName;
 function  TIFFCurrentDirOffset(Handle: PTIFF): toff_t; cdecl; external SLibName;
 function  TIFFLastDirectory(Handle: PTIFF): Integer; cdecl; external SLibName;
-function  TIFFNumberOfDirectories(Handle: PTIFF): Word; cdecl; external SLibName;
-function  TIFFSetDirectory(Handle: PTIFF; Dirn: Word): Integer; cdecl; external SLibName;
+function  TIFFNumberOfDirectories(Handle: PTIFF): tdir_t; cdecl; external SLibName;
+function  TIFFSetDirectory(Handle: PTIFF; Dirn: tdir_t): Integer; cdecl; external SLibName;
 function  TIFFSetSubDirectory(Handle: PTIFF; Diroff: toff_t): Integer; cdecl; external SLibName;
 function  TIFFCreateDirectory(Handle: PTIFF): Integer; cdecl; external SLibName;
 function  TIFFWriteDirectory(Handle: PTIFF): Integer; cdecl; external SLibName;
-function  TIFFUnlinkDirectory(handle: PTIFF; Dirn: Word): Integer; cdecl; external SLibName;
+function  TIFFUnlinkDirectory(handle: PTIFF; Dirn: tdir_t): Integer; cdecl; external SLibName;
 procedure TIFFPrintDirectory(Handle: PTIFF; Fd: Pointer; Flags: Integer); cdecl; external SLibName;
 function  TIFFGetField(Handle: PTIFF; Tag: Cardinal): Integer; cdecl; external SLibName; varargs;
 function  TIFFGetFieldDefaulted(Handle: PTIFF; Tag: Cardinal): Integer; cdecl; external SLibName; varargs;
@@ -658,13 +662,13 @@ type
 
 procedure SetUserMessageHandlers(ErrorHandler, WarningHandler: TUserTiffErrorHandler);
 function IsVersion4: Boolean;
+{ The number of directories, read at the width the loaded library returns }
+function TiffDirectoryCount(Handle: PTIFF): Integer;
 
 implementation
 
-{$IFDEF FPC}
 uses
-  dynlibs;
-{$ENDIF}
+  {$IFDEF FPC}dynlibs,{$ENDIF} ctypes;
 
 var
   UserTiffWarningHandler: TUserTiffErrorHandler;
@@ -696,7 +700,7 @@ const
   diagnostic like "LibTIFF: <two garbage characters>" instead of the reason
   the file was rejected - which makes every libtiff failure undiagnosable.
   vsnprintf is the entry point that takes a va_list. }
-function vsnprintf(S: PAnsiChar; N: Integer; const Format: PAnsiChar;
+function vsnprintf(S: PAnsiChar; N: csize_t; const Format: PAnsiChar;
   Args: va_list): Integer; cdecl;
   external SRuntimeLib name {$IFDEF MSWINDOWS}'_vsnprintf'{$ELSE}'vsnprintf'{$ENDIF};
 
@@ -736,6 +740,52 @@ var
 begin
     Version := TIFFGetVersion;
     Result := Pos(AnsiString('Version 4'), Version) > 0;
+end;
+
+{ tdir_t is uint32_t from libtiff 4.5.0 on: TIFFGetVersion says
+  "LIBTIFF, Version 4.5.1" and so on }
+function IsDirWide: Boolean;
+var
+  iVersion: PAnsiChar;
+  iText: AnsiString;
+  iAt, iMajor, iMinor: Integer;
+begin
+  Result := True;
+  iVersion := TIFFGetVersion();
+  iText := AnsiString(iVersion);
+  iAt := Pos(AnsiString('Version '), iText);
+  if iAt = 0 then
+    Exit;
+  Inc(iAt, 8);
+  iMajor := 0;
+  while (iAt <= Length(iText)) and (iText[iAt] in ['0'..'9']) do
+  begin
+    iMajor := iMajor * 10 + Ord(iText[iAt]) - Ord('0');
+    Inc(iAt);
+  end;
+  iMinor := 0;
+  if (iAt <= Length(iText)) and (iText[iAt] = '.') then
+  begin
+    Inc(iAt);
+    while (iAt <= Length(iText)) and (iText[iAt] in ['0'..'9']) do
+    begin
+      iMinor := iMinor * 10 + Ord(iText[iAt]) - Ord('0');
+      Inc(iAt);
+    end;
+  end;
+  Result := (iMajor > 4) or ((iMajor = 4) and (iMinor >= 5));
+end;
+
+function TiffDirectoryCount(Handle: PTIFF): Integer;
+var
+  iCount: tdir_t;
+begin
+  iCount := TIFFNumberOfDirectories(Handle);
+  if not IsDirWide then
+    iCount := iCount and $FFFF;   { an older library set only the low 16 bits }
+  if iCount > tdir_t(High(Integer)) then
+    iCount := tdir_t(High(Integer));
+  Result := Integer(iCount);
 end;
 
 procedure CheckVersion;

@@ -109,9 +109,11 @@ var
   Wrapper: PTiffIOWrapper;
 begin
   Wrapper := GetTiffIOWrapper(Handle);
-  if Offset = $FFFFFFFF then
+  { (toff_t)-1 is libtiff's "no offset"; it was compared with the 32-bit
+    $FFFFFFFF from libtiff 3, which refused a real seek to 4 GiB - 1 }
+  if Offset = High(toff_t) then
   begin
-    Result := $FFFFFFFF;
+    Result := High(toff_t);
     Exit;
   end;
   case Where of
@@ -129,12 +131,12 @@ begin
   Result := 0;
 end;
 
-function TIFFNoMapProc(Handle: thandle_t; Base: PPointer; Size: PCardinal): Integer; cdecl;
+function TIFFNoMapProc(Handle: thandle_t; Base: PPointer; Size: poff_t): Integer; cdecl;
 begin
   Result := 0;
 end;
 
-procedure TIFFNoUnmapProc(Handle: thandle_t; Base: Pointer; Size: Cardinal); cdecl;
+procedure TIFFNoUnmapProc(Handle: thandle_t; Base: Pointer; Size: toff_t); cdecl;
 begin
 end;
 
@@ -453,7 +455,7 @@ begin
   if Tiff = nil then
     Exit;
 
-  NumDirectories := TIFFNumberOfDirectories(Tiff);
+  NumDirectories := TiffDirectoryCount(Tiff);
   if OnlyFirstLevel then
     NumDirectories := Min(1, NumDirectories);
 
