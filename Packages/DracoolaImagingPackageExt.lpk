@@ -38,7 +38,7 @@
     <Description Value="Vampyre Imaging Library Package for Lazarus - Extensions. High-performance image loading, saving, and manipulation library."/>
     <License Value="MPL 2.0 (GPL compatible)"/>
     <Version Major="1" Minor="0"/>
-    <Files Count="20">
+    <Files Count="16">
       <Item1>
         <Filename Value="..\Extensions\ElderImagery.pas"/>
         <UnitName Value="ElderImagery"/>
@@ -101,30 +101,10 @@
         <UnitName Value="ImagingTiffLib"/>
       </Item15>
       <Item16>
-        <Filename Value="..\Extensions\LibTiff\LibDelphi.pas"/>
-        <AddToUsesPkgSection Value="False"/>
-        <UnitName Value="LibDelphi"/>
-      </Item16>
-      <Item17>
-        <Filename Value="..\Extensions\LibTiff\LibJpegDelphi.pas"/>
-        <AddToUsesPkgSection Value="False"/>
-        <UnitName Value="LibJpegDelphi"/>
-      </Item17>
-      <Item18>
-        <Filename Value="..\Extensions\LibTiff\LibTiffDelphi.pas"/>
-        <AddToUsesPkgSection Value="False"/>
-        <UnitName Value="LibTiffDelphi"/>
-      </Item18>
-      <Item19>
-        <Filename Value="..\Extensions\LibTiff\ZLibDelphi.pas"/>
-        <AddToUsesPkgSection Value="False"/>
-        <UnitName Value="ZLibDelphi"/>
-      </Item19>
-      <Item20>
         <Filename Value="DracoolaImagingPackageExtRegister.pas"/>
         <HasRegisterProc Value="True"/>
         <UnitName Value="DracoolaImagingPackageExtRegister"/>
-      </Item20>
+      </Item16>
     </Files>
     <CompatibilityMode Value="True"/>
     <RequiredPkgs Count="2">
