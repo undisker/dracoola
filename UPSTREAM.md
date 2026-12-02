@@ -86,12 +86,33 @@ The fork is also **FPC-only** by an explicit `{$FATAL}` guard in
 `ImagingOptions.inc`, so upstream's Delphi-specific fixes never apply here, and
 `ImagingDirect3D9.pas` / `ImagingFmx.pas` are deliberately absent.
 
-### One fix upstream still needs
+### Fixes upstream still needs
 
 `ImagingClasses.pas`, `TMultiImage.ReverseImages`. Upstream loops
 `for I := 0 to GetImageCount div 2`, which for an **even** count swaps the
 middle pair twice and undoes it. This fork uses `(GetImageCount - 1) div 2`.
 Worth reporting upstream.
+
+`ImagingNetworkGraphics.pas`, the JNG reader and writer (fixed here
+2026-12-02). They create a private `TCustomIOJpegFileFormat`, whose
+constructor used to call `RegisterOption` for `ImagingJpegQuality` and
+`ImagingJpegProgressive` and so re-pointed the global option table at that
+temporary object. After it was freed, `SetOption(ImagingJpegQuality, ..)`
+wrote into freed memory and the registered JPEG writer kept its old quality.
+Now `TJpegFileFormat.RegistersGlobalOptions` is `False` for the private
+object. The JNG code is upstream's, so upstream should be checked for the
+same fault. Regression check: `Tests/JpegOptionsAfterJng.lpr`.
+
+### A fault of this fork's own, fixed
+
+The TurboJPEG rewrite of `ImagingJpeg.pas` made `SetJpegIO` a no-op and read
+through the global IO, so the JNG reader's private JPEG object handed a
+memory-stream handle to the outer load's file or memory IO: an access
+violation reading any JNG from a file (memory IO has the same mismatch;
+a stream source only worked because its handle happens to be the stream
+itself). `LoadData` and `SaveData`
+call `SetJpegIO(GetIO)` again, as upstream does, and use the IO it leaves.
+Fixed 2026-12-02, covered by the same check.
 
 ## Ported from upstream on 2026-08-24
 

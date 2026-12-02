@@ -34,10 +34,17 @@ type
   TJpegFileFormat = class(TImageFileFormat)
   private
     FGrayScale: Boolean;
+    FJpegIO: TIOFunctions;
   protected
     FQuality: LongInt;
     FProgressive: LongBool;
     procedure SetJpegIO(const JpegIO: TIOFunctions); virtual;
+    { True for the instance RegisterImageFileFormat keeps. A private
+      instance (the JNG reader and writer create one) returns False, so its
+      fields never take over the global ImagingJpegQuality and
+      ImagingJpegProgressive options - they would point into freed memory
+      once it is destroyed. Called from Define, i.e. in the constructor. }
+    function RegistersGlobalOptions: Boolean; virtual;
     procedure Define; override;
     function LoadData(Handle: TImagingHandle; var Images: TDynImageDataArray;
       OnlyFirstLevel: Boolean): Boolean; override;
@@ -87,8 +94,16 @@ begin
   FProgressive := JpegDefaultProgressive;
 
   AddMasks(SJpegMasks);
-  RegisterOption(ImagingJpegQuality, @FQuality);
-  RegisterOption(ImagingJpegProgressive, @FProgressive);
+  if RegistersGlobalOptions then
+  begin
+    RegisterOption(ImagingJpegQuality, @FQuality);
+    RegisterOption(ImagingJpegProgressive, @FProgressive);
+  end;
+end;
+
+function TJpegFileFormat.RegistersGlobalOptions: Boolean;
+begin
+  Result := True;
 end;
 
 procedure TJpegFileFormat.CheckOptionsValidity;
@@ -118,7 +133,10 @@ begin
   if not IsTurboJpegLibraryLoaded then
     raise EImagingError.Create(SJpegLibraryNotLoaded);
 
-  IO := GetIO;
+  // A subclass may substitute its own IO: the JNG reader passes a memory
+  // stream handle here, which the global IO cannot read
+  SetJpegIO(GetIO);
+  IO := FJpegIO;
   SetLength(Images, 1);
 
   // Read entire JPEG into memory buffer
@@ -220,7 +238,9 @@ begin
   if not IsTurboJpegLibraryLoaded then
     raise EImagingError.Create(SJpegLibraryNotLoaded);
 
-  IO := GetIO;
+  // A subclass may substitute its own IO (see LoadData)
+  SetJpegIO(GetIO);
+  IO := FJpegIO;
 
   // Makes image to save compatible with Jpeg saving capabilities
   if MakeCompatible(Images[Index], ImageToSave, MustBeFreed) then
@@ -308,10 +328,10 @@ end;
 
 procedure TJpegFileFormat.SetJpegIO(const JpegIO: TIOFunctions);
 begin
-  // This method is kept for API compatibility with TCustomIOJpegFileFormat
-  // in ImagingNetworkGraphics. The TurboJPEG implementation reads the entire
-  // stream into memory, so custom IO is not needed.
-  // Subclasses can override this if needed.
+  // LoadData and SaveData call this with the global IO.
+  // TCustomIOJpegFileFormat in ImagingNetworkGraphics overrides it to pass
+  // the IO that matches its own (memory stream) handle instead.
+  FJpegIO := JpegIO;
 end;
 
 initialization

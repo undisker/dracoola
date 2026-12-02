@@ -384,6 +384,9 @@ type
   TCustomIOJpegFileFormat = class(TJpegFileFormat)
   protected
     FCustomIO: TIOFunctions;
+    { A private, short-lived instance: must not re-point the global JPEG
+      options at its own fields. }
+    function RegistersGlobalOptions: Boolean; override;
     procedure SetJpegIO(const JpegIO: TIOFunctions); override;
     procedure SetCustomIO(const CustomIO: TIOFunctions);
   end;
@@ -443,6 +446,11 @@ begin
 {$IFNDEF DONT_LINK_JNG}
 
 { TCustomIOJpegFileFormat class implementation }
+
+function TCustomIOJpegFileFormat.RegistersGlobalOptions: Boolean;
+begin
+  Result := False;
+end;
 
 procedure TCustomIOJpegFileFormat.SetCustomIO(const CustomIO: TIOFunctions);
 begin
