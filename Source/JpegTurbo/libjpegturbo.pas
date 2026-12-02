@@ -24,7 +24,7 @@ unit libjpegturbo;
 interface
 
 uses
-  SysUtils, Classes;
+  SysUtils, Classes, ctypes;
 
 const
   { Library names for different platforms }
@@ -82,6 +82,10 @@ type
   JBLOCKARRAY = ^JBLOCKROW;
 
   JDIMENSION = Cardinal;
+
+  { C's long: 4 bytes on Windows, 8 on 64-bit Linux and macOS. A fixed
+    LongInt put every field after the first long at the wrong offset there. }
+  JLONG = clong;
 
   JOCTET = Byte;
   JOCTETPTR = ^JOCTET;
@@ -151,7 +155,7 @@ type
     end;
 
     trace_level: Integer;
-    num_warnings: LongInt;
+    num_warnings: JLONG;
 
     jpeg_message_table: Pointer;
     last_jpeg_message: Integer;
@@ -164,8 +168,8 @@ type
   { Progress monitor structure }
   jpeg_progress_mgr = record
     progress_monitor: procedure(cinfo: j_common_ptr); cdecl;
-    pass_counter: LongInt;
-    pass_limit: LongInt;
+    pass_counter: JLONG;
+    pass_limit: JLONG;
     completed_passes: Integer;
     total_passes: Integer;
   end;
@@ -184,8 +188,8 @@ type
     access_virt_barray: Pointer;
     free_pool: procedure(cinfo: j_common_ptr; pool_id: Integer); cdecl;
     self_destruct: procedure(cinfo: j_common_ptr); cdecl;
-    max_memory_to_use: LongInt;
-    max_alloc_chunk: LongInt;
+    max_memory_to_use: JLONG;
+    max_alloc_chunk: JLONG;
   end;
   jpeg_memory_mgr_ptr = ^jpeg_memory_mgr;
 
@@ -196,7 +200,7 @@ type
 
     init_source: procedure(cinfo: j_decompress_ptr); cdecl;
     fill_input_buffer: function(cinfo: j_decompress_ptr): CBoolean; cdecl;
-    skip_input_data: procedure(cinfo: j_decompress_ptr; num_bytes: LongInt); cdecl;
+    skip_input_data: procedure(cinfo: j_decompress_ptr; num_bytes: JLONG); cdecl;
     resync_to_restart: function(cinfo: j_decompress_ptr; desired: Integer): CBoolean; cdecl;
     term_source: procedure(cinfo: j_decompress_ptr); cdecl;
   end;
