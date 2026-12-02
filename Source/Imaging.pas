@@ -847,7 +847,17 @@ procedure FreeOptions; forward;
 function UpdateExceptMessage(E: Exception; const MsgToPrepend: string; const Args: array of const): Exception;
 begin
   Result := E;
-  E.Message := Format(MsgToPrepend, Args) +  ' ' + SExceptMsg + ': ' + E.Message
+  E.Message := Format(MsgToPrepend, Args) +  ' ' + SExceptMsg + ': ' + E.Message;
+{$IFNDEF WIN64}
+  { Every caller raises the result again from inside its except block. Where
+    FPC has no SEH (Linux, macOS, 32-bit Windows) the object being handled is
+    freed when that block is left, so the one raised again would be freed
+    too and the next handler reads a dangling object. Taking a reference
+    keeps it alive; the new raise owns it from then on. Win64 (SEH) does not
+    free it and stays as it was. }
+  if TObject(E) = ExceptObject then
+    AcquireExceptionObject;
+{$ENDIF}
 end;
 
 { ------------------------------------------------------------------------

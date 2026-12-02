@@ -19,7 +19,7 @@ unit zlibng_bindings;
 interface
 
 uses
-  SysUtils;
+  SysUtils, ctypes;
 
 const
   { Library names for different platforms }
@@ -92,7 +92,10 @@ type
   { Basic types }
   z_size_t = NativeUInt;
   uInt = Cardinal;
-  uLong = LongWord;
+  { C's unsigned long: 4 bytes on Windows, 8 on 64-bit Linux and macOS.
+    A fixed LongWord made sizeof(z_stream) wrong there, and zlib refused
+    every stream with Z_VERSION_ERROR. }
+  uLong = culong;
   Bytef = Byte;
   pBytef = ^Bytef;
   voidpf = Pointer;
