@@ -2,3 +2,6 @@
 Demos/Data/Tigers_edit.jpg
 Demos/Data/Tigers_rt.jpg
 Tests/Bin/
+
+# The Lazarus IDE's own list of the packages on a machine
+Packages/packagefiles.xml

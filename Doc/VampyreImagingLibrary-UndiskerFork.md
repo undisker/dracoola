@@ -129,7 +129,7 @@ source form, which they are — this repository is public. Code you write in
 separate files is not affected.
 
 Original library by Marek Mauder (<https://github.com/galfar/imaginglib>).
-This fork is maintained by undisker.
+This fork is maintained by [undisker](https://github.com/undisker).
 
 ---
 

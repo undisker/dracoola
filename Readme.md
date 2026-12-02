@@ -59,4 +59,4 @@ Credits
 
 Vampyre Imaging Library is by **Marek Mauder** —
 <https://github.com/galfar/imaginglib>, <https://imaginglib.sourceforge.io>.
-This fork is maintained by undisker.
+This fork is maintained by [undisker](https://github.com/undisker).
