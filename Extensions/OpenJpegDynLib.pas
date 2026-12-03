@@ -378,6 +378,27 @@ function LoadOpenJpegLibrary: Boolean;
 procedure FreeOpenJpegLibrary;
 function IsOpenJpegLoaded: Boolean;
 
+{$IFDEF FPC}
+type
+  TOpenJpegLibraryLoader = function(const AKey, APurpose: string;
+    const ACandidates: array of string): TLibHandle;
+  TOpenJpegLibraryRejected = procedure(const AKey, ASymbols: string);
+
+  { Optional, for a host application that loads every native library through
+    one loader of its own. When OpenJpegLibraryLoader is assigned, the library is
+    loaded through it - AKey names the library for the whole process,
+    APurpose says what is lost without it, ACandidates are the file names to
+    try - and this unit neither searches for the library nor frees it: the
+    handle belongs to the host. OpenJpegLibraryRejected, when assigned, is told
+    about a library that loaded but lacks entry points used here (ASymbols
+    names them); the handle is then dropped here, not freed.
+  Set it with SetOpenJpegLibraryLoader at start-up: it frees a copy this
+  unit may have loaded by itself and loads the library again through the
+  host's loader. }
+procedure SetOpenJpegLibraryLoader(ALoader: TOpenJpegLibraryLoader;
+  ARejected: TOpenJpegLibraryRejected = nil);
+{$ENDIF}
+
 implementation
 
 {$IFDEF FPC}
@@ -387,6 +408,11 @@ uses
 
 var
   OpenJpegLibHandle: {$IFDEF FPC}TLibHandle{$ELSE}THandle{$ENDIF} = 0;
+  OpenJpegLibOwned: Boolean = False;  { False: the host's loader owns the handle }
+{$IFDEF FPC}
+  OpenJpegLibraryLoader: TOpenJpegLibraryLoader = nil;
+  OpenJpegLibraryRejected: TOpenJpegLibraryRejected = nil;
+{$ENDIF}
 
 function GetProcAddr(const AProcName: PAnsiChar): Pointer;
 begin
@@ -418,10 +444,24 @@ begin
     Exit;
   end;
 
-  // Try primary library name first, then alternative
-  if not TryLoadLibrary(SLibName) then
-    if not TryLoadLibrary(SLibNameAlt) then
+{$IFDEF FPC}
+  if Assigned(OpenJpegLibraryLoader) then
+  begin
+    OpenJpegLibOwned := False;
+    OpenJpegLibHandle := OpenJpegLibraryLoader('OpenJPEG', 'JPEG 2000 pictures',
+      [SLibName, SLibNameAlt]);
+    if OpenJpegLibHandle = 0 then
       Exit;
+  end
+  else
+{$ENDIF}
+  begin
+    OpenJpegLibOwned := True;
+    // Try primary library name first, then alternative
+    if not TryLoadLibrary(SLibName) then
+      if not TryLoadLibrary(SLibNameAlt) then
+        Exit;
+  end;
 
   // Load all function pointers
   @opj_version := GetProcAddr('opj_version');
@@ -481,14 +521,23 @@ begin
             Assigned(opj_encode);
 
   if not Result then
+  begin
+  {$IFDEF FPC}
+    if not OpenJpegLibOwned and Assigned(OpenJpegLibraryRejected) then
+      OpenJpegLibraryRejected('OpenJPEG', 'opj_version, opj_image_create, ' +
+        'opj_image_destroy, opj_create_decompress, opj_decode, ' +
+        'opj_create_compress, opj_encode');
+  {$ENDIF}
     FreeOpenJpegLibrary;
+  end;
 end;
 
 procedure FreeOpenJpegLibrary;
 begin
   if OpenJpegLibHandle <> 0 then
   begin
-    FreeLibrary(OpenJpegLibHandle);
+    if OpenJpegLibOwned then
+      FreeLibrary(OpenJpegLibHandle);
     OpenJpegLibHandle := 0;
   end;
 
@@ -535,6 +584,23 @@ function IsOpenJpegLoaded: Boolean;
 begin
   Result := OpenJpegLibHandle <> 0;
 end;
+
+{$IFDEF FPC}
+procedure SetOpenJpegLibraryLoader(ALoader: TOpenJpegLibraryLoader;
+  ARejected: TOpenJpegLibraryRejected);
+var
+  WasLoaded: Boolean;
+begin
+  WasLoaded := OpenJpegLibHandle <> 0;
+  if OpenJpegLibOwned and WasLoaded then
+    FreeOpenJpegLibrary;  { a copy this unit loaded by itself }
+  OpenJpegLibraryLoader := ALoader;
+  OpenJpegLibraryRejected := ARejected;
+  { loaded on first use otherwise (ImagingJpeg2000) }
+  if WasLoaded and (OpenJpegLibHandle = 0) then
+    LoadOpenJpegLibrary;
+end;
+{$ENDIF}
 
 finalization
   FreeOpenJpegLibrary;

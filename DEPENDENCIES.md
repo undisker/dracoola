@@ -104,6 +104,31 @@ Download or compile from [libsquish](https://github.com/Ethatron/squern).
 
 ---
 
+## Loading through the host application's loader
+
+Each binding searches for its library by itself. A host application that
+loads every native library through one loader of its own (to keep one search
+order, one record of what loaded, and a version check) can hand that loader
+to the bindings at start-up:
+
+| Unit | Setter | Key passed to the loader |
+|---|---|---|
+| `turbojpegapi` | `SetTurboJpegLibraryLoader` | `TurboJPEG` |
+| `libjpegturbo` | `SetJpegLibraryLoader` | `libjpeg` |
+| `zlibng_bindings` | `SetZlibLibraryLoader` | `zlib-ng`, then `zlib` |
+| `LibTiffDynLib` | `SetTiffLibraryLoader` | `libtiff` |
+| `OpenJpegDynLib` | `SetOpenJpegLibraryLoader` | `OpenJPEG` |
+
+The loader has the signature
+`function(const AKey, APurpose: string; const ACandidates: array of string): TLibHandle`;
+the optional second argument, `procedure(const AKey, ASymbols: string)`, is
+told about a library that loaded without the entry points the binding needs.
+A handle the host's loader returns belongs to the host and is never freed by
+the binding. Because the bindings load their libraries when they initialise,
+the setter frees a copy the binding loaded by itself and loads the library
+again through the host's loader. FPC only; without a setter call nothing
+changes.
+
 ## Build Tools
 
 ### Documentation Generator

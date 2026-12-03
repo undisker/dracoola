@@ -233,6 +233,25 @@ function tj3Decompress8(handle: tjhandle; jpegBuf: PByte;
 { Helper function to scale dimensions }
 function TJScaled(dimension: Integer; scalingFactor: tjscalingfactor): Integer; inline;
 
+type
+  TTurboJpegLibraryLoader = function(const AKey, APurpose: string;
+    const ACandidates: array of string): TLibHandle;
+  TTurboJpegLibraryRejected = procedure(const AKey, ASymbols: string);
+
+  { Optional, for a host application that loads every native library through
+    one loader of its own. When TurboJpegLibraryLoader is assigned, the library is
+    loaded through it - AKey names the library for the whole process,
+    APurpose says what is lost without it, ACandidates are the file names to
+    try - and this unit neither searches for the library nor frees it: the
+    handle belongs to the host. TurboJpegLibraryRejected, when assigned, is told
+    about a library that loaded but lacks entry points used here (ASymbols
+    names them); the handle is then dropped here, not freed.
+  Set it with SetTurboJpegLibraryLoader at start-up. The library is loaded when this
+  unit initialises, before the host can set anything, so the setter frees a
+  copy this unit loaded by itself and loads the library again through the
+  host's loader. }
+procedure SetTurboJpegLibraryLoader(ALoader: TTurboJpegLibraryLoader; ARejected: TTurboJpegLibraryRejected = nil);
+
 implementation
 
 uses
@@ -241,6 +260,9 @@ uses
 var
   TurboJpegLibHandle: TLibHandle = NilHandle;
   GTurboJpegLoadError: string = '';
+  GTurboJpegOwned: Boolean = False;  { False: the host's loader owns the handle }
+  TurboJpegLibraryLoader: TTurboJpegLibraryLoader = nil;
+  TurboJpegLibraryRejected: TTurboJpegLibraryRejected = nil;
 
   { Function pointers }
   _tj3Init: function(initType: Integer): tjhandle; cdecl;
@@ -274,7 +296,24 @@ begin
     Exit;
   end;
 
-  TurboJpegLibHandle := LoadLibrary(TURBOJPEG_LIB);
+  if Assigned(TurboJpegLibraryLoader) then
+  begin
+    TurboJpegLibHandle := TurboJpegLibraryLoader('TurboJPEG',
+      'JPEG decoding and encoding', [TURBOJPEG_LIB]);
+    GTurboJpegOwned := False;
+    if TurboJpegLibHandle = NilHandle then
+    begin
+      { the host's loader has recorded why }
+      GTurboJpegLoadError := '"' + TURBOJPEG_LIB + '" could not be loaded.';
+      Result := False;
+      Exit;
+    end;
+  end
+  else
+  begin
+    TurboJpegLibHandle := LoadLibrary(TURBOJPEG_LIB);
+    GTurboJpegOwned := True;
+  end;
   if TurboJpegLibHandle = NilHandle then
   begin
     { Do not fail mute: JPEG decoding disappearing with no message anywhere is
@@ -309,14 +348,20 @@ begin
             Assigned(_tj3Get);
 
   if not Result then
+  begin
+    if not GTurboJpegOwned and Assigned(TurboJpegLibraryRejected) then
+      TurboJpegLibraryRejected('TurboJPEG', 'tj3Init, tj3Destroy, tj3Compress8, ' +
+        'tj3Decompress8, tj3DecompressHeader, tj3Set, tj3Get');
     UnloadTurboJpegLibrary;
+  end;
 end;
 
 procedure UnloadTurboJpegLibrary;
 begin
   if TurboJpegLibHandle <> NilHandle then
   begin
-    FreeLibrary(TurboJpegLibHandle);
+    if GTurboJpegOwned then
+      FreeLibrary(TurboJpegLibHandle);
     TurboJpegLibHandle := NilHandle;
   end;
 
@@ -467,6 +512,16 @@ end;
 function TurboJpegLoadError: string;
 begin
   Result := GTurboJpegLoadError;
+end;
+
+procedure SetTurboJpegLibraryLoader(ALoader: TTurboJpegLibraryLoader; ARejected: TTurboJpegLibraryRejected);
+begin
+  if GTurboJpegOwned and (TurboJpegLibHandle <> NilHandle) then
+    UnloadTurboJpegLibrary;  { a copy this unit loaded by itself }
+  TurboJpegLibraryLoader := ALoader;
+  TurboJpegLibraryRejected := ARejected;
+  if TurboJpegLibHandle = NilHandle then
+    LoadTurboJpegLibrary;
 end;
 
 initialization

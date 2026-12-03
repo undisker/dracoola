@@ -500,6 +500,25 @@ function jpeg_resync_to_restart(cinfo: j_decompress_ptr; desired: Integer): CBoo
 { Common functions }
 procedure jpeg_destroy(cinfo: j_common_ptr); cdecl;
 
+type
+  TJpegLibraryLoader = function(const AKey, APurpose: string;
+    const ACandidates: array of string): TLibHandle;
+  TJpegLibraryRejected = procedure(const AKey, ASymbols: string);
+
+  { Optional, for a host application that loads every native library through
+    one loader of its own. When JpegLibraryLoader is assigned, the library is
+    loaded through it - AKey names the library for the whole process,
+    APurpose says what is lost without it, ACandidates are the file names to
+    try - and this unit neither searches for the library nor frees it: the
+    handle belongs to the host. JpegLibraryRejected, when assigned, is told
+    about a library that loaded but lacks entry points used here (ASymbols
+    names them); the handle is then dropped here, not freed.
+  Set it with SetJpegLibraryLoader at start-up. The library is loaded when this
+  unit initialises, before the host can set anything, so the setter frees a
+  copy this unit loaded by itself and loads the library again through the
+  host's loader. }
+procedure SetJpegLibraryLoader(ALoader: TJpegLibraryLoader; ARejected: TJpegLibraryRejected = nil);
+
 implementation
 
 uses
@@ -508,6 +527,9 @@ uses
 var
   JpegLibHandle: TLibHandle = NilHandle;
   GJpegLoadError: string = '';
+  GJpegOwned: Boolean = False;  { False: the host's loader owns the handle }
+  JpegLibraryLoader: TJpegLibraryLoader = nil;
+  JpegLibraryRejected: TJpegLibraryRejected = nil;
 
   { Function pointers }
   _jpeg_std_error: function(var err: jpeg_error_mgr): jpeg_error_mgr_ptr; cdecl;
@@ -540,7 +562,24 @@ begin
     Exit;
   end;
 
-  JpegLibHandle := LoadLibrary(LIBJPEG_LIB);
+  if Assigned(JpegLibraryLoader) then
+  begin
+    JpegLibHandle := JpegLibraryLoader('libjpeg', 'JPEG decoding and encoding',
+      [LIBJPEG_LIB]);
+    GJpegOwned := False;
+    if JpegLibHandle = NilHandle then
+    begin
+      { the host's loader has recorded why }
+      GJpegLoadError := '"' + LIBJPEG_LIB + '" could not be loaded.';
+      Result := False;
+      Exit;
+    end;
+  end
+  else
+  begin
+    JpegLibHandle := LoadLibrary(LIBJPEG_LIB);
+    GJpegOwned := True;
+  end;
   if JpegLibHandle = NilHandle then
   begin
     GJpegLoadError := DescribeLibLoadFailure(LIBJPEG_LIB);
@@ -578,14 +617,21 @@ begin
             Assigned(_jpeg_write_scanlines);
 
   if not Result then
+  begin
+    if not GJpegOwned and Assigned(JpegLibraryRejected) then
+      JpegLibraryRejected('libjpeg', 'jpeg_std_error, jpeg_CreateCompress, ' +
+        'jpeg_CreateDecompress, jpeg_read_header, jpeg_start_decompress, ' +
+        'jpeg_read_scanlines, jpeg_write_scanlines');
     UnloadJpegLibrary;
+  end;
 end;
 
 procedure UnloadJpegLibrary;
 begin
   if JpegLibHandle <> NilHandle then
   begin
-    FreeLibrary(JpegLibHandle);
+    if GJpegOwned then
+      FreeLibrary(JpegLibHandle);
     JpegLibHandle := NilHandle;
   end;
 
@@ -750,6 +796,16 @@ end;
 function JpegLoadError: string;
 begin
   Result := GJpegLoadError;
+end;
+
+procedure SetJpegLibraryLoader(ALoader: TJpegLibraryLoader; ARejected: TJpegLibraryRejected);
+begin
+  if GJpegOwned and (JpegLibHandle <> NilHandle) then
+    UnloadJpegLibrary;  { a copy this unit loaded by itself }
+  JpegLibraryLoader := ALoader;
+  JpegLibraryRejected := ARejected;
+  if JpegLibHandle = NilHandle then
+    LoadJpegLibrary;
 end;
 
 initialization

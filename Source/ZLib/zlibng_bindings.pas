@@ -223,6 +223,25 @@ function deflateInit2(var strm: z_stream; level, method, windowBits,
   memLevel, strategy: Integer): Integer;
 function inflateInit2(var strm: z_stream; windowBits: Integer): Integer;
 
+type
+  TZlibLibraryLoader = function(const AKey, APurpose: string;
+    const ACandidates: array of string): TLibHandle;
+  TZlibLibraryRejected = procedure(const AKey, ASymbols: string);
+
+  { Optional, for a host application that loads every native library through
+    one loader of its own. When ZlibLibraryLoader is assigned, the library is
+    loaded through it - AKey names the library for the whole process,
+    APurpose says what is lost without it, ACandidates are the file names to
+    try - and this unit neither searches for the library nor frees it: the
+    handle belongs to the host. ZlibLibraryRejected, when assigned, is told
+    about a library that loaded but lacks entry points used here (ASymbols
+    names them); the handle is then dropped here, not freed.
+  Set it with SetZlibLibraryLoader at start-up. The library is loaded when this
+  unit initialises, before the host can set anything, so the setter frees a
+  copy this unit loaded by itself and loads the library again through the
+  host's loader. }
+procedure SetZlibLibraryLoader(ALoader: TZlibLibraryLoader; ARejected: TZlibLibraryRejected = nil);
+
 implementation
 
 uses
@@ -232,6 +251,9 @@ var
   ZlibLibHandle: TLibHandle = NilHandle;
   GZlibLoadError: string = '';
   UsingZlibNG: Boolean = False;
+  GZlibOwned: Boolean = False;  { False: the host's loader owns the handle }
+  ZlibLibraryLoader: TZlibLibraryLoader = nil;
+  ZlibLibraryRejected: TZlibLibraryRejected = nil;
 
   { Function pointers }
   _zlibVersion: function: PAnsiChar; cdecl;
@@ -363,6 +385,11 @@ end;
 
 {$I ../libloaderror.inc}
 
+const
+  ZLIB_PURPOSE = 'zlib compression (PNG and other formats)';
+  ZLIB_SYMBOLS = 'deflateInit_, deflate, deflateEnd, inflateInit_, inflate, ' +
+    'inflateEnd';
+
 function LoadZlibLibrary: Boolean;
 begin
   if ZlibLibHandle <> NilHandle then
@@ -371,8 +398,13 @@ begin
     Exit;
   end;
 
+  GZlibOwned := not Assigned(ZlibLibraryLoader);
+
   { Try to load zlib-ng first (native API), then compat mode, then standard zlib }
-  ZlibLibHandle := LoadLibrary(ZLIB_LIB_NG);
+  if GZlibOwned then
+    ZlibLibHandle := LoadLibrary(ZLIB_LIB_NG)
+  else
+    ZlibLibHandle := ZlibLibraryLoader('zlib-ng', ZLIB_PURPOSE, [ZLIB_LIB_NG]);
   if ZlibLibHandle <> NilHandle then
   begin
     UsingZlibNG := True;
@@ -381,12 +413,18 @@ begin
       Result := True;
       Exit;
     end;
-    FreeLibrary(ZlibLibHandle);
+    if GZlibOwned then
+      FreeLibrary(ZlibLibHandle)
+    else if Assigned(ZlibLibraryRejected) then
+      ZlibLibraryRejected('zlib-ng', ZLIB_SYMBOLS);
     ZlibLibHandle := NilHandle;
   end;
 
   { Try compat mode library }
-  ZlibLibHandle := LoadLibrary(ZLIB_LIB_COMPAT);
+  if GZlibOwned then
+    ZlibLibHandle := LoadLibrary(ZLIB_LIB_COMPAT)
+  else
+    ZlibLibHandle := ZlibLibraryLoader('zlib', ZLIB_PURPOSE, [ZLIB_LIB_COMPAT]);
   if ZlibLibHandle <> NilHandle then
   begin
     UsingZlibNG := False;
@@ -395,13 +433,19 @@ begin
       Result := True;
       Exit;
     end;
-    FreeLibrary(ZlibLibHandle);
+    if GZlibOwned then
+      FreeLibrary(ZlibLibHandle)
+    else if Assigned(ZlibLibraryRejected) then
+      ZlibLibraryRejected('zlib', ZLIB_SYMBOLS);
     ZlibLibHandle := NilHandle;
   end;
 
   { Neither the zlib-ng nor the compat name loaded: record why, naming the
     compat library (the one expected to ship beside the program). }
-  GZlibLoadError := DescribeLibLoadFailure(ZLIB_LIB_COMPAT);
+  if GZlibOwned then
+    GZlibLoadError := DescribeLibLoadFailure(ZLIB_LIB_COMPAT)
+  else  { the host's loader has recorded why }
+    GZlibLoadError := '"' + ZLIB_LIB_COMPAT + '" could not be loaded.';
   Result := False;
   ClearFunctionPointers;
 end;
@@ -410,7 +454,8 @@ procedure UnloadZlibLibrary;
 begin
   if ZlibLibHandle <> NilHandle then
   begin
-    FreeLibrary(ZlibLibHandle);
+    if GZlibOwned then
+      FreeLibrary(ZlibLibHandle);
     ZlibLibHandle := NilHandle;
   end;
   UsingZlibNG := False;
@@ -743,6 +788,16 @@ end;
 function ZlibLoadError: string;
 begin
   Result := GZlibLoadError;
+end;
+
+procedure SetZlibLibraryLoader(ALoader: TZlibLibraryLoader; ARejected: TZlibLibraryRejected);
+begin
+  if GZlibOwned and (ZlibLibHandle <> NilHandle) then
+    UnloadZlibLibrary;  { a copy this unit loaded by itself }
+  ZlibLibraryLoader := ALoader;
+  ZlibLibraryRejected := ARejected;
+  if ZlibLibHandle = NilHandle then
+    LoadZlibLibrary;
 end;
 
 initialization

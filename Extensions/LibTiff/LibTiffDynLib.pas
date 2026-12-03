@@ -541,6 +541,24 @@ var
   TIFFSetWarningHandler: function(Handler: TIFFErrorHandler): TIFFErrorHandler; cdecl;
 
 function LoadTiffLibrary: Boolean;
+
+{$IFDEF FPC}
+type
+  TTiffLibraryLoader = function(const AKey, APurpose: string;
+    const ACandidates: array of string): TLibHandle;
+
+  { Optional, for a host application that loads every native library through
+    one loader of its own. When TiffLibraryLoader is assigned, the library is
+    loaded through it - AKey names the library for the whole process,
+    APurpose says what is lost without it, ACandidates are the file names to
+    try - and this unit neither searches for the library nor frees it: the
+    handle belongs to the host.
+  Set it with SetTiffLibraryLoader at start-up. The library may already have
+  been loaded (ImagingTiffLib loads it when it registers its format), so the
+  setter frees a copy this unit loaded by itself and loads the library again
+  through the host's loader. }
+procedure SetTiffLibraryLoader(ALoader: TTiffLibraryLoader);
+{$ENDIF}
 {$ELSE}
 function  TIFFGetVersion: PAnsiChar; cdecl; external SLibName;
 function  TIFFFindCODEC(Scheme: Word): PTIFFCodec; cdecl; external SLibName;
@@ -801,6 +819,10 @@ type
   TTiffLibHandle = {$IFDEF FPC}TLibHandle{$ELSE}THandle{$ENDIF};
 var
   TiffLibHandle: TTiffLibHandle = 0;
+  TiffLibOwned: Boolean = False;  { False: the host's loader owns the handle }
+{$IFDEF FPC}
+  TiffLibraryLoader: TTiffLibraryLoader = nil;
+{$ENDIF}
 
 function GetProcAddr(const AProcName: PChar): Pointer;
 begin
@@ -834,6 +856,22 @@ begin
 
   if TiffLibHandle = 0 then
   begin
+  {$IFDEF FPC}
+    if Assigned(TiffLibraryLoader) then
+    begin
+      { bare names only: the host's loader has a search order of its own }
+      TiffLibOwned := False;
+      TiffLibHandle := TiffLibraryLoader('libtiff', 'TIFF pictures',
+        [SLibName{$IF Defined(MSWINDOWS)}, 'tiff.dll'
+         {$ELSEIF Defined(DARWIN)}, 'libtiff.6.dylib', 'libtiff.dylib'
+         {$ELSE}, 'libtiff.so.6', 'libtiff.so'{$IFEND}]);
+      if TiffLibHandle = 0 then
+        Exit;
+    end
+    else
+  {$ENDIF}
+    begin
+    TiffLibOwned := True;
     TiffLibHandle := LoadLibrary(SLibName);
   {$IF Defined(MSWINDOWS)}
     { the prebuilt DLL in libs/win64 is named plain 'tiff.dll' }
@@ -852,6 +890,7 @@ begin
     if TiffLibHandle = 0 then
       TiffLibHandle := LoadLibrary('libtiff.so');
   {$IFEND}
+    end;
 
     if TiffLibHandle <> 0 then
     begin
@@ -894,10 +933,26 @@ end;
 procedure FreeTiffLibrary;
 begin
   if TiffLibHandle <> 0 then begin
-    FreeLibrary(TiffLibHandle);
+    if TiffLibOwned then
+      FreeLibrary(TiffLibHandle);
     TiffLibHandle := 0;
   end;
 end;
+
+{$IFDEF FPC}
+procedure SetTiffLibraryLoader(ALoader: TTiffLibraryLoader);
+var
+  WasLoaded: Boolean;
+begin
+  WasLoaded := TiffLibHandle <> 0;
+  if TiffLibOwned and WasLoaded then
+    FreeTiffLibrary;  { a copy this unit loaded by itself }
+  TiffLibraryLoader := ALoader;
+  { loaded when ImagingTiffLib registers its format otherwise }
+  if WasLoaded and (TiffLibHandle = 0) then
+    LoadTiffLibrary;
+end;
+{$ENDIF}
 {$ENDIF}
 
 initialization
